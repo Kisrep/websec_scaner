@@ -1,0 +1,19 @@
+"""Реестр проверок. Новую проверку нужно добавить в get_all_checks()."""
+from .banner import BannerCheck
+from .base import BaseCheck
+from .cookies import CookieFlagsCheck
+from .csrf import CsrfCheck
+from .exposed_files import ExposedFilesCheck
+from .headers import SecurityHeadersCheck
+from .xss import ReflectedXssCheck
+
+
+def get_all_checks() -> list[BaseCheck]:
+    return [
+        SecurityHeadersCheck(),
+        CookieFlagsCheck(),
+        BannerCheck(),
+        ExposedFilesCheck(),
+        CsrfCheck(),
+        ReflectedXssCheck(),
+    ]
