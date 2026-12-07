@@ -5,3 +5,5 @@ venv/
 *.json
 .idea/
 .vscode/
+scans.db
+

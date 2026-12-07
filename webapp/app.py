@@ -1,113 +1,139 @@
 from __future__ import annotations
 
+import json
+import sqlite3
+from dataclasses import asdict
 from datetime import datetime
-from flask import Flask, Response, render_template_string, request
+from pathlib import Path
+from types import SimpleNamespace
+
+from flask import Flask, Response, render_template, request
 
 from scanner.engine import run_scan
+from scanner.models import Severity
 from scanner.verify import verify_ownership
 
 app = Flask(__name__)
+DB_PATH = Path("scans.db")
 
-# Храним последний результат в памяти для быстрого скачивания отчёта
-LAST_RESULT = None
 
-HTML_TEMPLATE = """
-<!doctype html>
-<html lang="ru">
-<head>
-  <meta charset="utf-8">
-  <title>WebSec Scanner — Панель управления</title>
-  <style>
-    body { font-family: system-ui, -apple-system, sans-serif; max-width: 960px; margin: 40px auto; padding: 0 20px; background: #f8f9fa; color: #212529; }
-    h1 { margin-bottom: 8px; }
-    .card { background: #fff; padding: 20px; border-radius: 8px; box-shadow: 0 2px 6px rgba(0,0,0,0.08); margin-bottom: 24px; }
-    input[type="text"] { padding: 10px; border: 1px solid #ced4da; border-radius: 4px; font-size: 14px; }
-    button, .btn { padding: 10px 20px; background: #0d6efd; color: #fff; border: none; border-radius: 4px; font-size: 14px; cursor: pointer; text-decoration: none; display: inline-block; }
-    button:hover, .btn:hover { background: #0b5ed7; }
-    .btn-success { background: #198754; }
-    .btn-success:hover { background: #157347; }
-    .error { color: #842029; background: #f8d7da; padding: 12px; border-radius: 4px; margin-top: 12px; }
-    table { width: 100%; border-collapse: collapse; margin-top: 16px; background: #fff; }
-    th, td { padding: 12px; border-bottom: 1px solid #dee2e6; text-align: left; vertical-align: top; }
-    th { background: #f1f3f5; }
-    .badge { padding: 4px 8px; border-radius: 4px; font-size: 12px; font-weight: bold; color: #fff; }
-    .sev-4 { background: #dc3545; }
-    .sev-3 { background: #fd7e14; }
-    .sev-2 { background: #ffc107; color: #000; }
-    .sev-1 { background: #0dcaf0; color: #000; }
-    .sev-0 { background: #6c757d; }
-    .header-row { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; }
-  </style>
-</head>
-<body>
-  <h1>WebSec Scanner</h1>
-  <p>Проверка базовой защищённости веб-приложений</p>
+def init_db() -> None:
+    with sqlite3.connect(DB_PATH) as conn:
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS scans (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                created_at TEXT NOT NULL,
+                target TEXT NOT NULL,
+                pages_scanned INTEGER NOT NULL,
+                duration REAL NOT NULL,
+                score INTEGER NOT NULL,
+                grade TEXT NOT NULL,
+                findings_json TEXT NOT NULL
+            )
+            """
+        )
 
-  {% if not is_report %}
-  <div class="card">
-    <form method="post">
-      <div style="display: flex; gap: 10px; flex-wrap: wrap;">
-        <input type="text" name="url" placeholder="http://localhost:8080" value="{{ url }}" style="flex: 2; min-width: 250px;" required>
-        <input type="text" name="token" placeholder="Токен (для внешних сайтов)" value="{{ token }}" style="flex: 1; min-width: 180px;">
-        <button type="submit">Сканировать</button>
-      </div>
-    </form>
-    {% if error %}
-      <div class="error">{{ error }}</div>
-    {% endif %}
-  </div>
-  {% endif %}
 
-  {% if result %}
-  <div class="card">
-    <div class="header-row">
-      <div>
-        <h2 style="margin: 0;">Отчёт по безопасности: {{ result.target }}</h2>
-        {% if report_date %}<small style="color:#6c757d;">Сформирован: {{ report_date }}</small>{% endif %}
-      </div>
-      {% if not is_report %}
-        <a href="/download-report" class="btn btn-success">Скачать HTML-отчёт</a>
-      {% endif %}
-    </div>
-    <p>Просканировано страниц: <strong>{{ result.pages_scanned }}</strong> | Найдено проблем: <strong>{{ result.findings|length }}</strong> | Время: <strong>{{ "%.2f"|format(result.duration) }} сек</strong></p>
+def calculate_score(findings) -> tuple[int, str]:
+    penalties = {4: 25, 3: 15, 2: 7, 1: 3, 0: 0}
+    score = 100
+    for f in findings:
+        sev_val = f.severity.value if hasattr(f.severity, "value") else int(f.severity)
+        score -= penalties.get(sev_val, 0)
+    score = max(0, score)
 
-    {% if result.findings %}
-    <table>
-      <thead>
-        <tr>
-          <th>Риск</th>
-          <th>Код</th>
-          <th>Проблема</th>
-          <th>Доказательство и рекомендация</th>
-        </tr>
-      </thead>
-      <tbody>
-        {% for f in result.findings %}
-        <tr>
-          <td><span class="badge sev-{{ f.severity.value }}">{{ f.severity.label }}</span></td>
-          <td><strong>{{ f.check_id }}</strong></td>
-          <td>{{ f.title }}<br><small style="color:#6c757d;">{{ f.url }} (встречено: {{ f.occurrences }})</small></td>
-          <td>
-            <div><strong>Детали:</strong> <code>{{ f.evidence }}</code></div>
-            <div style="margin-top:6px;"><strong>Что делать:</strong> {{ f.recommendation }}</div>
-          </td>
-        </tr>
-        {% endfor %}
-      </tbody>
-    </table>
-    {% else %}
-      <p>Уязвимостей не обнаружено!</p>
-    {% endif %}
-  </div>
-  {% endif %}
-</body>
-</html>
-"""
+    if score >= 90:
+        grade = "A"
+    elif score >= 75:
+        grade = "B"
+    elif score >= 55:
+        grade = "C"
+    elif score >= 35:
+        grade = "D"
+    else:
+        grade = "F"
+    return score, grade
+
+
+def save_scan(result) -> int:
+    score, grade = calculate_score(result.findings)
+    serialized = []
+    for f in result.findings:
+        item = asdict(f)
+        item["severity"] = f.severity.value
+        serialized.append(item)
+
+    now = datetime.now().strftime("%d.%m.%Y %H:%M")
+    with sqlite3.connect(DB_PATH) as conn:
+        cur = conn.execute(
+            """
+            INSERT INTO scans (created_at, target, pages_scanned, duration, score, grade, findings_json)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
+            """,
+            (now, result.target, result.pages_scanned, result.duration, score, grade, json.dumps(serialized, ensure_ascii=False)),
+        )
+        return cur.lastrowid
+
+
+def load_scan(scan_id: int):
+    with sqlite3.connect(DB_PATH) as conn:
+        conn.row_factory = sqlite3.Row
+        row = conn.execute("SELECT * FROM scans WHERE id = ?", (scan_id,)).fetchone()
+
+    if not row:
+        return None
+
+    findings = [
+        SimpleNamespace(
+            check_id=item["check_id"],
+            title=item["title"],
+            severity=Severity(item["severity"]),
+            url=item["url"],
+            evidence=item["evidence"],
+            recommendation=item["recommendation"],
+            occurrences=item.get("occurrences", 1),
+        )
+        for item in json.loads(row["findings_json"])
+    ]
+
+    return SimpleNamespace(
+        id=row["id"],
+        created_at=row["created_at"],
+        target=row["target"],
+        pages_scanned=row["pages_scanned"],
+        duration=row["duration"],
+        score=row["score"],
+        grade=row["grade"],
+        findings=findings,
+    )
+
+
+def get_history(limit: int = 8) -> list[dict]:
+    with sqlite3.connect(DB_PATH) as conn:
+        conn.row_factory = sqlite3.Row
+        rows = conn.execute(
+            "SELECT id, created_at, target, score, grade, findings_json FROM scans ORDER BY id DESC LIMIT ?",
+            (limit,),
+        ).fetchall()
+    return [
+        {
+            "id": r["id"],
+            "created_at": r["created_at"],
+            "target": r["target"],
+            "score": r["score"],
+            "grade": r["grade"],
+            "count": len(json.loads(r["findings_json"])),
+        }
+        for r in rows
+    ]
+
+
+init_db()
 
 
 @app.route("/", methods=["GET", "POST"])
 def index():
-    global LAST_RESULT
     url = ""
     token = ""
     error = None
@@ -122,27 +148,44 @@ def index():
         if not verify_ownership(url, token or None):
             error = "Не удалось подтвердить владение сайтом. Для внешних адресов нужен файл /.well-known/websec-verify.txt с токеном."
         else:
-            result = run_scan(url, max_pages=15)
-            LAST_RESULT = result
+            raw_result = run_scan(url, max_pages=15)
+            scan_id = save_scan(raw_result)
+            result = load_scan(scan_id)
+    else:
+        scan_id_arg = request.args.get("scan_id", type=int)
+        if scan_id_arg:
+            result = load_scan(scan_id_arg)
 
-    return render_template_string(
-        HTML_TEMPLATE, url=url, token=token, error=error, result=result, is_report=False, report_date=None
+    return render_template(
+        "index.html",
+        url=url,
+        token=token,
+        error=error,
+        result=result,
+        history=get_history(),
+        is_report=False,
     )
 
 
-@app.route("/download-report")
-def download_report():
-    if LAST_RESULT is None:
-        return "Сначала выполните сканирование.", 400
+@app.route("/download-report/<int:scan_id>")
+def download_report(scan_id: int):
+    result = load_scan(scan_id)
+    if result is None:
+        return "Отчёт не найден.", 404
 
-    now = datetime.now().strftime("%d.%m.%Y %H:%M")
-    rendered = render_template_string(
-        HTML_TEMPLATE, url="", token="", error=None, result=LAST_RESULT, is_report=True, report_date=now
+    rendered = render_template(
+        "index.html",
+        url="",
+        token="",
+        error=None,
+        result=result,
+        history=[],
+        is_report=True,
     )
     return Response(
         rendered,
         mimetype="text/html",
-        headers={"Content-Disposition": "attachment; filename=websec_report.html"},
+        headers={"Content-Disposition": f"attachment; filename=websec_report_{scan_id}.html"},
     )
 
 

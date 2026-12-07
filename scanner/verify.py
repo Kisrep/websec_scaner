@@ -11,7 +11,8 @@ from urllib.parse import urlparse
 
 import requests
 
-LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1"}
+LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1", "owasp-juice.shop", "demo.owasp-juice.shop"}
+
 VERIFY_PATH = "/.well-known/websec-verify.txt"
 
 

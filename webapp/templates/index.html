@@ -1,0 +1,137 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <title>WebSec Scanner — Панель управления</title>
+  <style>
+    body { font-family: system-ui, -apple-system, sans-serif; max-width: 980px; margin: 40px auto; padding: 0 20px; background: #f8f9fa; color: #212529; }
+    h1 { margin-bottom: 4px; }
+    .card { background: #fff; padding: 20px; border-radius: 8px; box-shadow: 0 2px 6px rgba(0,0,0,0.08); margin-bottom: 24px; }
+    input[type="text"] { padding: 10px; border: 1px solid #ced4da; border-radius: 4px; font-size: 14px; }
+    button, .btn { padding: 10px 20px; background: #0d6efd; color: #fff; border: none; border-radius: 4px; font-size: 14px; cursor: pointer; text-decoration: none; display: inline-block; }
+    button:hover, .btn:hover { background: #0b5ed7; }
+    .btn-success { background: #198754; }
+    .btn-success:hover { background: #157347; }
+    .error { color: #842029; background: #f8d7da; padding: 12px; border-radius: 4px; margin-top: 12px; }
+    table { width: 100%; border-collapse: collapse; margin-top: 16px; background: #fff; }
+    th, td { padding: 12px; border-bottom: 1px solid #dee2e6; text-align: left; vertical-align: top; }
+    th { background: #f1f3f5; }
+    .badge { padding: 4px 8px; border-radius: 4px; font-size: 12px; font-weight: bold; color: #fff; }
+    .sev-4 { background: #dc3545; }
+    .sev-3 { background: #fd7e14; }
+    .sev-2 { background: #ffc107; color: #000; }
+    .sev-1 { background: #0dcaf0; color: #000; }
+    .sev-0 { background: #6c757d; }
+    .header-row { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px; }
+    .score-box { display: flex; align-items: center; gap: 14px; background: #f8f9fa; padding: 12px 18px; border-radius: 8px; border: 1px solid #dee2e6; margin: 16px 0; }
+    .grade { font-size: 28px; font-weight: 800; width: 48px; height: 48px; border-radius: 8px; display: flex; align-items: center; justify-content: center; color: #fff; }
+    .grade-A, .grade-B { background: #198754; }
+    .grade-C { background: #ffc107; color: #000; }
+    .grade-D { background: #fd7e14; }
+    .grade-F { background: #dc3545; }
+    .hist-link { color: #0d6efd; text-decoration: none; font-weight: 500; }
+    .hist-link:hover { text-decoration: underline; }
+  </style>
+</head>
+<body>
+  <h1>WebSec Scanner</h1>
+  <p style="color:#6c757d; margin-top:0;">Проверка базовой защищённости веб-приложений</p>
+
+  {% if not is_report %}
+  <div class="card">
+    <form method="post">
+      <div style="display: flex; gap: 10px; flex-wrap: wrap;">
+        <input type="text" name="url" placeholder="http://localhost:8080" value="{{ url }}" style="flex: 2; min-width: 250px;" required>
+        <input type="text" name="token" placeholder="Токен (для внешних сайтов)" value="{{ token }}" style="flex: 1; min-width: 180px;">
+        <button type="submit">Сканировать</button>
+      </div>
+    </form>
+    {% if error %}
+      <div class="error">{{ error }}</div>
+    {% endif %}
+  </div>
+  {% endif %}
+
+  {% if result %}
+  <div class="card">
+    <div class="header-row">
+      <div>
+        <h2 style="margin: 0;">Отчёт по безопасности: {{ result.target }}</h2>
+        <small style="color:#6c757d;">Дата проверки: {{ result.created_at }}</small>
+      </div>
+      {% if not is_report %}
+        <a href="/download-report/{{ result.id }}" class="btn btn-success">Скачать HTML-отчёт</a>
+      {% endif %}
+    </div>
+
+    <div class="score-box">
+      <div class="grade grade-{{ result.grade }}">{{ result.grade }}</div>
+      <div>
+        <div style="font-size: 18px; font-weight: 700;">Индекс защищённости: {{ result.score }} / 100</div>
+        <div style="color: #6c757d; font-size: 14px;">
+          Просканировано страниц: <strong>{{ result.pages_scanned }}</strong> |
+          Найдено проблем: <strong>{{ result.findings|length }}</strong> |
+          Время: <strong>{{ "%.2f"|format(result.duration) }} сек</strong>
+        </div>
+      </div>
+    </div>
+
+    {% if result.findings %}
+    <table>
+      <thead>
+        <tr>
+          <th>Риск</th>
+          <th>Код</th>
+          <th>Проблема</th>
+          <th>Доказательство и рекомендация</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for f in result.findings %}
+        <tr>
+          <td><span class="badge sev-{{ f.severity.value }}">{{ f.severity.label }}</span></td>
+          <td><strong>{{ f.check_id }}</strong></td>
+          <td>{{ f.title }}<br><small style="color:#6c757d;">{{ f.url }} (встречено: {{ f.occurrences }})</small></td>
+          <td>
+            <div><strong>Детали:</strong> <code>{{ f.evidence }}</code></div>
+            <div style="margin-top:6px;"><strong>Что делать:</strong> {{ f.recommendation }}</div>
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    {% else %}
+      <p>Уязвимостей не обнаружено!</p>
+    {% endif %}
+  </div>
+  {% endif %}
+
+  {% if not is_report and history %}
+  <div class="card">
+    <h3 style="margin-top: 0;">История сканирований (SQLite)</h3>
+    <table>
+      <thead>
+        <tr>
+          <th>Дата</th>
+          <th>Сайт</th>
+          <th>Оценка</th>
+          <th>Находок</th>
+          <th>Действие</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for h in history %}
+        <tr>
+          <td>{{ h["created_at"] }}</td>
+          <td>{{ h["target"] }}</td>
+          <td><strong>{{ h["score"] }}/100 ({{ h["grade"] }})</strong></td>
+          <td>{{ h["count"] }}</td>
+          <td><a class="hist-link" href="/?scan_id={{ h['id'] }}">Открыть отчёт</a></td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% endif %}
+</body>
+</html>

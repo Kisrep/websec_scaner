@@ -71,6 +71,7 @@ def index():
     resp = make_response(html)
     resp.headers["Server"] = "Apache/2.4.49 (Unix)"
     resp.headers["X-Powered-By"] = "PHP/7.4.3"
+    resp.headers["Access-Control-Allow-Origin"] = "*" 
     resp.set_cookie("session_id", "secret_user_token_123")
     return resp
 
